@@ -123,10 +123,24 @@ docker compose down          # para o PostgreSQL (acrescente -v para apagar os d
 | `ExceptionInInitializerError ... EndPosTable` | JDK diferente de 25. Ajuste o `JAVA_HOME` (veja o passo 1). |
 | `Connection to localhost:5432 refused` | O PostgreSQL não está ativo. Repita o passo 3. |
 | `bookworm.jwt.secret deve ter ao menos 32 caracteres` | `JWT_SECRET` não foi carregado ou é curto demais. Rode `set -a; source .env; set +a` no mesmo terminal. |
-| `password authentication failed` | `DB_PASSWORD` não foi carregado, difere de `POSTGRES_PASSWORD`, ou o volume já existia com outra senha (`docker compose down -v`). |
+| `password authentication failed for user "bookworm"` | O servidor que respondeu em `localhost:5432` não é o container do projeto, ou a senha difere. Veja o diagnóstico abaixo. |
 | `Port 8080 was already in use` | Há outra instância rodando. Pare-a ou defina `SERVER_PORT=8081`. |
 | Alterações em `static/` não aparecem | Cache do navegador. Recarregue com Cmd+Shift+R. |
 
+**Diagnóstico de `password authentication failed`** (rode na pasta `bookworm-api/`):
+
+```bash
+docker ps --filter name=bookworm-postgres      # deve estar "Up (healthy)"
+lsof -nP -iTCP:5432 -sTCP:LISTEN               # só o Docker (ou Colima) deve aparecer; outro processo = conflito
+set -a; source .env; set +a
+docker exec -e PGPASSWORD="$DB_PASSWORD" bookworm-postgres psql -h localhost -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c 'select 1'
+```
+
+- Se aparecer outro processo na 5432 (por exemplo, um PostgreSQL instalado no Mac), pare-o ou mude a porta do
+  container para `"5433:5432"` no `docker-compose.yml` e use `export DB_URL=jdbc:postgresql://localhost:5433/bookworm`.
+- Se o `psql` do container falhar, o volume foi criado com outra senha: `docker compose down -v` e `docker compose up -d`.
+- Se o `psql` funcionar mas a aplicação não, o terminal tem um `DB_PASSWORD` antigo: rode `unset DB_PASSWORD` e
+  `set -a; source .env; set +a` de novo.
 
 Configuração por variáveis de ambiente: `DB_PASSWORD` e `JWT_SECRET` (mínimo 32 caracteres) são obrigatórias;
 `DB_URL`, `DB_USER` e `SERVER_PORT` são opcionais. Os padrões estão em `src/main/resources/application.yml`.
