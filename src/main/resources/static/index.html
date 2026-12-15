@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Book Worm</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap bar">
+      <a class="brand" href="#/">Book Worm</a>
+      <nav>
+        <a href="#/" data-route="catalog">Catálogo</a>
+        <a href="#/orders" data-route="orders">Pedidos</a>
+        <a href="#/cart" data-route="cart">Carrinho <span id="cart-badge" class="badge" hidden>0</span></a>
+      </nav>
+      <div id="auth" class="auth"></div>
+    </div>
+  </header>
+  <main id="app" class="wrap"></main>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <script src="app.js"></script>
+</body>
+</html>

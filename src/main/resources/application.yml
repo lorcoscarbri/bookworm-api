@@ -1,0 +1,44 @@
+spring:
+  application:
+    name: bookworm-api
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/bookworm}
+    username: ${DB_USER:bookworm}
+    password: ${DB_PASSWORD}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        default_batch_fetch_size: 50
+  flyway:
+    enabled: true
+  jackson:
+    default-property-inclusion: non_null
+
+server:
+  port: ${SERVER_PORT:8080}
+  servlet:
+    context-path: /api/v1
+
+springdoc:
+  # A UI exibe a spec escrita à mão (openapi.yaml), não a versão inferida do código.
+  # O /v3/api-docs gerado continua ligado porque a UI do springdoc depende dele.
+  swagger-ui:
+    url: /openapi.yaml # o springdoc já acrescenta o context-path (/api/v1)
+    path: /swagger-ui.html
+    try-it-out-enabled: true
+    persist-authorization: true
+    display-request-duration: true
+
+bookworm:
+  currency: BRL
+  tax-rate: 0.05
+  point-value: 0.10
+  free-shipping-threshold: 100.00
+  delivery-charge: 15.00
+  jwt:
+    # obrigatório, mínimo 32 caracteres (HS256). Defina via variável JWT_SECRET (veja .env.example).
+    secret: ${JWT_SECRET}
+    expiration: 1h
