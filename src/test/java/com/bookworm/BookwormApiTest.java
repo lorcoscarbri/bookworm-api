@@ -16,6 +16,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import org.springframework.security.crypto.password.PasswordEncoder;
 
 import java.util.List;
 import java.util.UUID;
@@ -46,8 +47,11 @@ class BookwormApiTest {
     static final String MINIMALISM = "40000000-0000-0000-0000-000000000001";  // paperback, 49.90
     static final String ORBIT = "40000000-0000-0000-0000-000000000004";       // paperback, 54.90
     static final String OUT_OF_STOCK = "40000000-0000-0000-0000-000000000012";
-    static final String SEED_ORDER = "60000000-0000-0000-0000-000000000001";
-    static final String SEED_ADDRESS = "70000000-0000-0000-0000-000000000001";
+    static final String MEMBER_ID = "50000000-0000-0000-0000-000000000001";
+    static final String PAST_ORDER = "60000000-0000-0000-0000-000000000001";
+    static final String ADDRESS = "70000000-0000-0000-0000-000000000001";
+    static final String TEST_EMAIL = "teste@example.com";
+    static final String TEST_PASSWORD = "Teste@12345";
 
     static final String CARD_OK = "{\"method\":\"CREDIT_CARD\",\"cardNumber\":\"4111111111111111\","
             + "\"nameOnCard\":\"Maria Silva\",\"cvv\":\"123\",\"expiry\":\"12/2099\"}";
@@ -55,22 +59,44 @@ class BookwormApiTest {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate jdbc;
+    @Autowired PasswordEncoder passwordEncoder;
 
     String token;
 
+    /**
+     * O seed (V2) traz só catálogo e cupons. A cada teste recriamos um membro, um endereço e um pedido
+     * entregue (histórico para recomendações e "Buy It Again"), apenas dentro do banco de teste.
+     */
     @BeforeEach
     void setUp() throws Exception {
-        // estado determinístico a cada teste (mantém os dados do seed V2)
         jdbc.update("delete from cart_item");
-        jdbc.update("delete from payment where order_id <> ?::uuid", SEED_ORDER);
-        jdbc.update("delete from order_item where order_id <> ?::uuid", SEED_ORDER);
-        jdbc.update("delete from orders where id <> ?::uuid", SEED_ORDER);
-        jdbc.update("delete from address where id <> ?::uuid", SEED_ADDRESS);
+        jdbc.update("delete from payment");
+        jdbc.update("delete from order_item");
+        jdbc.update("delete from orders");
+        jdbc.update("delete from address");
+        jdbc.update("delete from member");
         jdbc.update("delete from revoked_token");
-        jdbc.update("update member set gift_points = 500 where email = 'maria@example.com'");
         jdbc.update("update product set stock_quantity = 40 where id = ?::uuid", MINIMALISM);
         jdbc.update("update product set stock_quantity = 30 where id = ?::uuid", ORBIT);
-        token = login("maria@example.com", "Senha@123");
+
+        jdbc.update("insert into member (id, name, email, password_hash, role, entitlements, gift_points) "
+                + "values (?::uuid, 'Maria Silva', ?, ?, 'REGISTERED_USER', 'catalog:books', 500)",
+                MEMBER_ID, TEST_EMAIL, passwordEncoder.encode(TEST_PASSWORD));
+        jdbc.update("insert into address (id, member_id, first_name, last_name, email, line1, line2, city, state, "
+                + "postal_code, country, phone, default_address, saved, created_at) values (?::uuid, ?::uuid, 'Maria', "
+                + "'Silva', ?, 'Rua das Flores, 100', 'Apto 21', 'São Paulo', 'SP', '01000-000', 'BR', "
+                + "'+5511999990000', true, true, now() - interval '30 days')", ADDRESS, MEMBER_ID, TEST_EMAIL);
+        jdbc.update("insert into orders (id, member_id, status, items_total, tax, delivery_charges, coupon_code, "
+                + "coupon_discount, gift_points_redeemed, gift_points_discount, grand_total, shipping_address_id, "
+                + "created_at, cancellable_until, estimated_delivery_date) values (?::uuid, ?::uuid, 'DELIVERED', "
+                + "104.80, 5.24, 0.00, null, 0.00, 0, 0.00, 110.04, ?::uuid, now() - interval '10 days', "
+                + "now() - interval '8 days', (now() - interval '5 days')::date)", PAST_ORDER, MEMBER_ID, ADDRESS);
+        jdbc.update("insert into order_item (id, order_id, product_id, quantity, unit_price, subtotal, "
+                + "estimated_delivery_date) values (?::uuid, ?::uuid, ?::uuid, 1, 49.90, 49.90, now()::date), "
+                + "(?::uuid, ?::uuid, ?::uuid, 1, 54.90, 54.90, now()::date)",
+                "61000000-0000-0000-0000-000000000001", PAST_ORDER, MINIMALISM,
+                "61000000-0000-0000-0000-000000000002", PAST_ORDER, ORBIT);
+        token = login(TEST_EMAIL, TEST_PASSWORD);
     }
 
     // ------------------------------------------------------------ helpers
@@ -103,7 +129,7 @@ class BookwormApiTest {
     }
 
     JsonNode createOrder(String extra) throws Exception {
-        MvcResult r = mvc.perform(postJson("/orders", "{\"shippingAddressId\":\"" + SEED_ADDRESS + "\"" + extra + "}"))
+        MvcResult r = mvc.perform(postJson("/orders", "{\"shippingAddressId\":\"" + ADDRESS + "\"" + extra + "}"))
                 .andExpect(status().isCreated()).andReturn();
         return body(r);
     }
@@ -121,11 +147,18 @@ class BookwormApiTest {
         // MockMvc não segue forwards: "/" deve encaminhar para o index.html, que é servido publicamente
         mvc.perform(get("/")).andExpect(status().isOk())
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.forwardedUrl("/index.html"));
-        mvc.perform(get("/index.html")).andExpect(status().isOk())
+        String html = mvc.perform(get("/index.html")).andExpect(status().isOk())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_HTML))
-                .andExpect(content().string(org.hamcrest.Matchers.containsString("Book Worm")));
-        mvc.perform(get("/app.js")).andExpect(status().isOk());
-        mvc.perform(get("/style.css")).andExpect(status().isOk());
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("Book Worm")))
+                .andReturn().getResponse().getContentAsString();
+        // os assets do React têm hash no nome: o teste os descobre pelo próprio index.html
+        java.util.regex.Matcher assets = java.util.regex.Pattern.compile("/api/v1(/assets/[^\"]+)").matcher(html);
+        int found = 0;
+        while (assets.find()) {
+            mvc.perform(get(assets.group(1))).andExpect(status().isOk());
+            found++;
+        }
+        assertThat(found).as("index.html deve referenciar os assets compilados do React").isGreaterThanOrEqualTo(2);
         mvc.perform(get("/orders")).andExpect(status().isUnauthorized());
     }
 
@@ -146,7 +179,7 @@ class BookwormApiTest {
     @Test
     void loginWithWrongPasswordReturnsProblem401() throws Exception {
         mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"email\":\"maria@example.com\",\"password\":\"errada\"}"))
+                        .content("{\"email\":\"" + TEST_EMAIL + "\",\"password\":\"errada\"}"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
     }
@@ -410,7 +443,7 @@ class BookwormApiTest {
                 .andExpect(jsonPath("$.items[0].id").value(orderId));
         mvc.perform(auth(get("/orders")).param("status", "DELIVERED"))
                 .andExpect(jsonPath("$.page.totalElements").value(1))
-                .andExpect(jsonPath("$.items[0].id").value(SEED_ORDER));
+                .andExpect(jsonPath("$.items[0].id").value(PAST_ORDER));
     }
 
     @Test
@@ -430,7 +463,7 @@ class BookwormApiTest {
 
     @Test
     void createOrderValidations() throws Exception {
-        String byAddress = "{\"shippingAddressId\":\"" + SEED_ADDRESS + "\"";
+        String byAddress = "{\"shippingAddressId\":\"" + ADDRESS + "\"";
         mvc.perform(postJson("/orders", byAddress + "}"))
                 .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("CART_EMPTY"));
 
@@ -454,7 +487,7 @@ class BookwormApiTest {
     void ordersAreIsolatedBetweenMembers() throws Exception {
         addToCart(MINIMALISM, 1);
         String orderId = createOrder("").get("id").asText();
-        token = login("admin@example.com", "Admin@123");
+        token = secondMemberToken();
         mvc.perform(auth(get("/orders/" + orderId))).andExpect(status().isNotFound());
         mvc.perform(auth(post("/orders/" + orderId + "/cancel"))).andExpect(status().isNotFound());
         mvc.perform(auth(get("/orders"))).andExpect(jsonPath("$.page.totalElements").value(0));
@@ -536,19 +569,19 @@ class BookwormApiTest {
 
     @Test
     void deliveredOrderCannotBeCancelled() throws Exception {
-        mvc.perform(auth(post("/orders/" + SEED_ORDER + "/cancel"))).andExpect(status().isConflict());
+        mvc.perform(auth(post("/orders/" + PAST_ORDER + "/cancel"))).andExpect(status().isConflict());
     }
 
     // ------------------------------------------------------------- Reorder
     @Test
     void reorderAddsItemsToCartRespectingStock() throws Exception {
-        mvc.perform(auth(post("/orders/" + SEED_ORDER + "/reorder"))).andExpect(status().isOk())
+        mvc.perform(auth(post("/orders/" + PAST_ORDER + "/reorder"))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.items.length()").value(2)).andExpect(jsonPath("$.itemCount").value(2));
-        mvc.perform(auth(post("/orders/" + SEED_ORDER + "/reorder"))).andExpect(jsonPath("$.itemCount").value(4));
+        mvc.perform(auth(post("/orders/" + PAST_ORDER + "/reorder"))).andExpect(jsonPath("$.itemCount").value(4));
 
         jdbc.update("delete from cart_item");
         jdbc.update("update product set stock_quantity = 0 where id in (?::uuid, ?::uuid)", MINIMALISM, ORBIT);
-        mvc.perform(auth(post("/orders/" + SEED_ORDER + "/reorder"))).andExpect(status().isConflict())
+        mvc.perform(auth(post("/orders/" + PAST_ORDER + "/reorder"))).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("REORDER_UNAVAILABLE"));
         mvc.perform(auth(post("/orders/" + UUID.randomUUID() + "/reorder"))).andExpect(status().isNotFound());
     }
@@ -557,9 +590,9 @@ class BookwormApiTest {
     @Test
     void concurrentCheckoutsNeverOversellStock() throws Exception {
         jdbc.update("update product set stock_quantity = 1 where id = ?::uuid", MINIMALISM);
-        String t1 = login("maria@example.com", "Senha@123");
-        String t2 = login("admin@example.com", "Admin@123");
-        String adminAddress = postAs(t2, "/addresses", "{\"firstName\":\"A\",\"lastName\":\"B\",\"line1\":\"R\","
+        String t1 = login(TEST_EMAIL, TEST_PASSWORD);
+        String t2 = secondMemberToken();
+        String otherAddress = postAs(t2, "/addresses", "{\"firstName\":\"A\",\"lastName\":\"B\",\"line1\":\"R\","
                 + "\"city\":\"C\",\"state\":\"S\",\"postalCode\":\"1\",\"country\":\"BR\",\"phone\":\"1\"}")
                 .get("id").asText();
         postAs(t1, "/cart/items", "{\"productId\":\"" + MINIMALISM + "\"}");
@@ -569,11 +602,11 @@ class BookwormApiTest {
         var start = new CountDownLatch(1);
         var f1 = pool.submit(() -> {
             start.await();
-            return orderStatus(t1, "{\"shippingAddressId\":\"" + SEED_ADDRESS + "\"}");
+            return orderStatus(t1, "{\"shippingAddressId\":\"" + ADDRESS + "\"}");
         });
         var f2 = pool.submit(() -> {
             start.await();
-            return orderStatus(t2, "{\"shippingAddressId\":\"" + adminAddress + "\"}");
+            return orderStatus(t2, "{\"shippingAddressId\":\"" + otherAddress + "\"}");
         });
         start.countDown();
         List<Integer> codes = List.of(f1.get(), f2.get());
@@ -582,9 +615,16 @@ class BookwormApiTest {
         assertThat(codes).containsExactlyInAnyOrder(201, 409);
         assertThat(jdbc.queryForObject("select stock_quantity from product where id = ?::uuid", Integer.class,
                 MINIMALISM)).isZero();
-        // limpeza: o pedido do admin referencia um endereço que o próximo setUp remove
-        jdbc.update("delete from payment where order_id <> ?::uuid", SEED_ORDER);
+        // limpeza: o pedido do segundo membro referencia um endereço que o próximo setUp remove
+        jdbc.update("delete from payment where order_id <> ?::uuid", PAST_ORDER);
         jdbc.update("delete from cart_item");
+    }
+
+    /** Segundo membro (usuário comum) criado pelo cadastro; o seed só tem a Maria. */
+    String secondMemberToken() throws Exception {
+        mvc.perform(post("/auth/register").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"Segundo Membro\",\"email\":\"segundo@example.com\",\"password\":\"Senha@1234\"}"));
+        return login("segundo@example.com", "Senha@1234");
     }
 
     JsonNode postAs(String tkn, String url, String content) throws Exception {

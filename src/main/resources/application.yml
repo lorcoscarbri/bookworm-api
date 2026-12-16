@@ -2,7 +2,7 @@ spring:
   application:
     name: bookworm-api
   datasource:
-    url: ${DB_URL:jdbc:postgresql://localhost:5432/bookworm}
+    url: ${DB_URL:jdbc:postgresql://localhost:${DB_PORT:5432}/bookworm}
     username: ${DB_USER:bookworm}
     password: ${DB_PASSWORD}
   jpa:

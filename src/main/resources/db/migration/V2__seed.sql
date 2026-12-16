@@ -1,14 +1,5 @@
--- Dados de demonstração.
--- Usuários: maria@example.com / Senha@123 (REGISTERED_USER, 500 pontos)
---           admin@example.com / Admin@123 (STORE_ADMIN)
--- O bcrypt é gerado pelo PostgreSQL (pgcrypto), então nenhum hash fica versionado.
-create extension if not exists pgcrypto;
-
-insert into member (id, name, email, password_hash, role, entitlements, gift_points) values
- ('50000000-0000-0000-0000-000000000001', 'Maria Silva', 'maria@example.com',
-  crypt('Senha@123', gen_salt('bf', 10)), 'REGISTERED_USER', 'catalog:books', 500),
- ('50000000-0000-0000-0000-000000000002', 'Admin Book Worm', 'admin@example.com',
-  crypt('Admin@123', gen_salt('bf', 10)), 'STORE_ADMIN', 'catalog:books,catalog:admin', 0);
+-- Dados de demonstração: apenas catálogo e cupons.
+-- Não há usuários, endereços, pedidos nem pagamentos: crie uma conta pelo cadastro (POST /auth/register).
 
 insert into category (id, name, slug) values
  ('10000000-0000-0000-0000-000000000001', 'Romance', 'romance'),
@@ -102,27 +93,3 @@ insert into coupon (code, percent_off, active, expires_at) values
  ('BOOK10', 10, true, null),
  ('EXPIRED5', 5, true, now() - interval '1 day');
 
--- Endereço e pedido histórico da Maria (para "Buy It Again" e recomendações)
-insert into address (id, member_id, first_name, last_name, email, line1, line2, city, state, postal_code,
-                     country, phone, default_address, saved, created_at) values
- ('70000000-0000-0000-0000-000000000001', '50000000-0000-0000-0000-000000000001', 'Maria', 'Silva',
-  'maria@example.com', 'Rua das Flores, 100', 'Apto 21', 'São Paulo', 'SP', '01000-000', 'BR',
-  '+5511999990000', true, true, now() - interval '30 days');
-
-insert into orders (id, member_id, status, items_total, tax, delivery_charges, coupon_code, coupon_discount,
-                    gift_points_redeemed, gift_points_discount, grand_total, shipping_address_id,
-                    created_at, cancellable_until, estimated_delivery_date) values
- ('60000000-0000-0000-0000-000000000001', '50000000-0000-0000-0000-000000000001', 'DELIVERED',
-  104.80, 5.24, 0.00, null, 0.00, 0, 0.00, 110.04, '70000000-0000-0000-0000-000000000001',
-  now() - interval '10 days', now() - interval '8 days', (now() - interval '5 days')::date);
-
-insert into order_item (id, order_id, product_id, quantity, unit_price, subtotal, estimated_delivery_date) values
- ('61000000-0000-0000-0000-000000000001', '60000000-0000-0000-0000-000000000001',
-  '40000000-0000-0000-0000-000000000001', 1, 49.90, 49.90, (now() - interval '5 days')::date),
- ('61000000-0000-0000-0000-000000000002', '60000000-0000-0000-0000-000000000001',
-  '40000000-0000-0000-0000-000000000004', 1, 54.90, 54.90, (now() - interval '5 days')::date);
-
-insert into payment (id, order_id, method, status, amount, masked_instrument, gateway_transaction_id,
-                     idempotency_key, created_at) values
- ('62000000-0000-0000-0000-000000000001', '60000000-0000-0000-0000-000000000001', 'CREDIT_CARD', 'SUCCEEDED',
-  110.04, '**** **** **** 1111', 'txn_seed_0001', 'seed-key-0001', now() - interval '10 days');

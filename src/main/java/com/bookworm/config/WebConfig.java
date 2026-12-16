@@ -8,7 +8,7 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 @Configuration
 public class WebConfig implements WebMvcConfigurer {
 
-    /** Abre a interface web (static/index.html) na raiz da aplicação: /api/v1/. */
+    /** Abre a interface React (static/index.html, gerada por frontend/) na raiz da aplicação: /api/v1/. */
     @Override
     public void addViewControllers(ViewControllerRegistry registry) {
         registry.addViewController("/").setViewName("forward:/index.html");

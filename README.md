@@ -1,10 +1,11 @@
 # Book Worm API
 
-Backend Spring Boot da loja virtual de livros, gerado a partir de [`../openapi.yaml`](../openapi.yaml).
+Backend Spring Boot da loja virtual de livros, gerado a partir de [`openapi.yaml`](openapi.yaml).
 
 - Java 25 (LTS), Spring Boot 3.5, Maven
 - PostgreSQL 17 com migrações Flyway (schema + dados de demonstração)
 - Autenticação JWT (Bearer), erros em `application/problem+json` (RFC 7807)
+- Interface web em React (Vite), compilada pelo Maven e servida pelo próprio Spring Boot
 
 ## Como rodar (passo a passo)
 
@@ -15,6 +16,7 @@ Backend Spring Boot da loja virtual de livros, gerado a partir de [`../openapi.y
 | JDK        | 25     | compilar e executar a aplicação |
 | Maven      | 3.9+   | build |
 | Docker (ou Colima) | qualquer recente | PostgreSQL e testes |
+| Internet | — | na 1ª compilação o Maven baixa o Node e as dependências da interface React (nada a instalar) |
 
 Confira as versões instaladas:
 
@@ -50,10 +52,13 @@ As credenciais não ficam no código. Para rodar localmente, basta copiar o mode
 cp .env.example .env
 ```
 
-Quem quiser usar valores próprios pode trocá-los, respeitando: `POSTGRES_PASSWORD` e `DB_PASSWORD` iguais,
-e `JWT_SECRET` com 32+ caracteres (`openssl rand -base64 48` gera um). O `JWT_SECRET` apenas assina os
-tokens de login da sua própria instância, então cada pessoa usa o seu. **Em produção, nunca use os valores do
-`.env.example`.**
+O `.env` tem só duas variáveis obrigatórias: `DB_PASSWORD` (senha do PostgreSQL, usada pelo Compose para criar o
+banco e pela aplicação para conectar) e `JWT_SECRET` (32+ caracteres; `openssl rand -base64 48` gera um). O
+`JWT_SECRET` apenas assina os tokens de login da sua própria instância, então cada pessoa usa o seu. Usuário e
+nome do banco são fixos (`bookworm`). **Em produção, nunca use os valores do `.env.example`.**
+
+Se a porta 5432 do seu computador estiver ocupada, defina também `DB_PORT=5433` (ou outra livre) no `.env`: o
+Compose e a aplicação passam a usar essa porta.
 
 ```bash
 docker compose up -d
@@ -64,8 +69,8 @@ Alternativa sem o Compose:
 ```bash
 set -a; source .env; set +a
 docker run -d --name bookworm-postgres \
-  -e POSTGRES_DB -e POSTGRES_USER -e POSTGRES_PASSWORD \
-  -p 5432:5432 postgres:17-alpine
+  -e POSTGRES_DB=bookworm -e POSTGRES_USER=bookworm -e POSTGRES_PASSWORD="$DB_PASSWORD" \
+  -p "${DB_PORT:-5432}:5432" postgres:17-alpine
 ```
 
 Confirme que o container está de pé:
@@ -74,7 +79,8 @@ Confirme que o container está de pé:
 docker ps    # deve listar o bookworm-postgres com status "Up"
 ```
 
-Se a porta 5432 já estiver em uso, descubra quem a ocupa com `lsof -nP -iTCP:5432 -sTCP:LISTEN`.
+Se a porta 5432 já estiver em uso, descubra quem a ocupa com `lsof -nP -iTCP:5432 -sTCP:LISTEN` e defina
+`DB_PORT` no `.env`, como explicado acima.
 
 ### 4. Subir a aplicação
 
@@ -85,7 +91,7 @@ set -a; source .env; set +a
 mvn spring-boot:run
 ```
 
-Na primeira execução o Flyway cria o schema e carrega os dados de demonstração. A aplicação está pronta quando
+Na primeira execução o Flyway cria o schema e carrega o catálogo e os cupons. A aplicação está pronta quando
 o log mostrar `Started BookwormApplication in ... seconds`.
 
 Alternativa, gerando e executando o jar:
@@ -105,8 +111,7 @@ curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8080/api/v1/products  
 - Interface web: **http://localhost:8080/api/v1/**
 - Swagger UI: **http://localhost:8080/api/v1/swagger-ui.html**
 
-Entre com um [usuário de demonstração](#usuários-de-demonstração) ou crie uma conta em
-`http://localhost:8080/api/v1/#/register`.
+O banco nasce sem usuários: crie sua conta em `http://localhost:8080/api/v1/#/register` e depois entre com ela.
 
 ### 6. Parar
 
@@ -125,7 +130,7 @@ docker compose down          # para o PostgreSQL (acrescente -v para apagar os d
 | `bookworm.jwt.secret deve ter ao menos 32 caracteres` | `JWT_SECRET` não foi carregado ou é curto demais. Rode `set -a; source .env; set +a` no mesmo terminal. |
 | `password authentication failed for user "bookworm"` | O servidor que respondeu em `localhost:5432` não é o container do projeto, ou a senha difere. Veja o diagnóstico abaixo. |
 | `Port 8080 was already in use` | Há outra instância rodando. Pare-a ou defina `SERVER_PORT=8081`. |
-| Alterações em `static/` não aparecem | Cache do navegador. Recarregue com Cmd+Shift+R. |
+| Alterações na interface não aparecem | O Spring serve a versão compilada: rode `mvn spring-boot:run` de novo (ou use `npm run dev` em `frontend/`) e recarregue com Cmd+Shift+R. |
 
 **Diagnóstico de `password authentication failed`** (rode na pasta `bookworm-api/`):
 
@@ -133,46 +138,41 @@ docker compose down          # para o PostgreSQL (acrescente -v para apagar os d
 docker ps --filter name=bookworm-postgres      # deve estar "Up (healthy)"
 lsof -nP -iTCP:5432 -sTCP:LISTEN               # só o Docker (ou Colima) deve aparecer; outro processo = conflito
 set -a; source .env; set +a
-docker exec -e PGPASSWORD="$DB_PASSWORD" bookworm-postgres psql -h localhost -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c 'select 1'
+docker exec -e PGPASSWORD="$DB_PASSWORD" bookworm-postgres psql -h localhost -U bookworm -d bookworm -c 'select 1'
 ```
 
-- Se aparecer outro processo na 5432 (por exemplo, um PostgreSQL instalado no Mac), pare-o ou mude a porta do
-  container para `"5433:5432"` no `docker-compose.yml` e use `export DB_URL=jdbc:postgresql://localhost:5433/bookworm`.
+- Se aparecer outro processo na 5432 (por exemplo, um PostgreSQL instalado no Mac), pare-o ou acrescente
+  `DB_PORT=5433` ao `.env`, depois rode `docker compose up -d` e recarregue o `.env` (`set -a; source .env; set +a`).
 - Se o `psql` do container falhar, o volume foi criado com outra senha: `docker compose down -v` e `docker compose up -d`.
 - Se o `psql` funcionar mas a aplicação não, o terminal tem um `DB_PASSWORD` antigo: rode `unset DB_PASSWORD` e
   `set -a; source .env; set +a` de novo.
 
 Configuração por variáveis de ambiente: `DB_PASSWORD` e `JWT_SECRET` (mínimo 32 caracteres) são obrigatórias;
-`DB_URL`, `DB_USER` e `SERVER_PORT` são opcionais. Os padrões estão em `src/main/resources/application.yml`.
+`DB_PORT`, `DB_URL`, `DB_USER` e `SERVER_PORT` são opcionais. Os padrões estão em `src/main/resources/application.yml`.
 
-## Usuários de demonstração
+## Dados iniciais
 
-> **Somente demonstração local.** Estas contas e senhas são públicas de propósito, para facilitar o uso do projeto
-> no curso. Não publique a aplicação com este seed: em produção, remova o `V2__seed.sql` (ou troque as senhas) e
-> o preenchimento automático do login em `static/app.js`.
+O seed (`V2__seed.sql`) carrega só catálogo (categorias, marcas, autores e 12 livros) e os cupons: `BOOK10` (10%)
+e `EXPIRED5` (expirado). **Não há usuários, endereços, pedidos nem pagamentos.** Cada pessoa cria a própria conta
+pelo cadastro (`POST /auth/register`), que gera apenas usuários comuns (`REGISTERED_USER`) com 0 pontos de presente.
 
-O seed grava apenas o bcrypt gerado pelo PostgreSQL (extensão `pgcrypto`). Se o banco já foi criado com a versão
-anterior do seed, recrie-o com `docker compose down -v` (o checksum do V2 mudou).
-
-| E-mail              | Senha       | Papel           | Observação                      |
-|---------------------|-------------|-----------------|---------------------------------|
-| maria@example.com   | `Senha@123` | REGISTERED_USER | 500 pontos, 1 pedido no histórico |
-| admin@example.com   | `Admin@123` | STORE_ADMIN     |                                 |
-
-Cupom válido: `BOOK10` (10%). `EXPIRED5` está expirado.
+Se o seu banco foi criado com uma versão anterior do seed (que tinha usuários), recrie-o com
+`docker compose down -v`, porque o checksum do V2 mudou.
 
 ## Swagger UI
 
-Exibe o contrato [`openapi.yaml`](../openapi.yaml) escrito à mão, que é a fonte da verdade da API. O Maven o copia
+Exibe o contrato [`openapi.yaml`](openapi.yaml) escrito à mão, que é a fonte da verdade da API. O Maven o copia
 para o jar no build, então não há segunda cópia para manter.
 
-Para testar endpoints protegidos: execute `POST /auth/login` com `maria@example.com` / `Senha@123`, copie o
+Para testar endpoints protegidos: crie uma conta com `POST /auth/register`, execute `POST /auth/login` com ela, copie o
 `accessToken`, clique em **Authorize** e cole o token (sem o prefixo `Bearer`). Ele fica salvo entre recarregamentos.
 
 ## Interface web
 
-Interface minimalista em HTML, CSS e JavaScript puros (sem build nem dependências), em
-`src/main/resources/static/`. É servida pela própria aplicação, então não há CORS nem passo extra.
+Interface em **React** (Vite + React Router), em `frontend/`. O Maven a compila junto com o backend
+(`frontend-maven-plugin`) e a Spring Boot a serve em `/api/v1/`, então não há CORS nem passo extra: basta
+`mvn spring-boot:run`. Na primeira compilação o Maven baixa o Node e as dependências do npm (precisa de internet e
+leva cerca de 1 minuto); nas seguintes é rápido.
 
 | Tela        | O que faz                                                                         |
 |-------------|-----------------------------------------------------------------------------------|
@@ -183,7 +183,20 @@ Interface minimalista em HTML, CSS e JavaScript puros (sem build nem dependênci
 | Pagamento   | Cartão (crédito/débito), UPI ou carteira, com `Idempotency-Key` automática        |
 | Pedidos     | Histórico, detalhe, confirmação, "Comprar novamente" e cancelamento em até 48h    |
 
-O token JWT fica no `localStorage`. A tela de login já vem preenchida com o usuário de demonstração.
+O token JWT fica no `localStorage`.
+
+### Desenvolvimento da interface
+
+Para editar a interface com recarga automática, deixe o backend rodando e, em outro terminal:
+
+```bash
+cd frontend
+npm install
+npm run dev        # http://localhost:5173 (encaminha /api/v1 para o backend em :8080)
+```
+
+Estrutura: `src/pages/` (uma página por tela), `src/components/`, `src/api.js` (cliente HTTP), `src/context.jsx`
+(sessão, carrinho e avisos). As rotas usam `HashRouter`, então as URLs ficam como `/api/v1/#/orders`.
 
 ### Capas dos livros
 
@@ -199,14 +212,18 @@ pelo ISBN: `https://covers.openlibrary.org/b/isbn/{isbn}-M.jpg?default=false`.
 
 ```bash
 B=http://localhost:8080/api/v1
+curl -s -X POST $B/auth/register -H 'Content-Type: application/json' \
+  -d '{"name":"Maria Silva","email":"maria@exemplo.com","password":"minha-senha-123"}'
 TOKEN=$(curl -s -X POST $B/auth/login -H 'Content-Type: application/json' \
-  -d '{"email":"maria@example.com","password":"Senha@123"}' | jq -r .accessToken)
+  -d '{"email":"maria@exemplo.com","password":"minha-senha-123"}' | jq -r .accessToken)
+ADDRESS_ID=$(curl -s -X POST $B/addresses -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"firstName":"Maria","lastName":"Silva","line1":"Rua das Flores, 100","city":"São Paulo","state":"SP","postalCode":"01000-000","country":"BR","phone":"+5511999990000"}' | jq -r .id)
 
 curl -s "$B/products?q=minimalism"                                   # catálogo (público)
 curl -s -X POST $B/cart/items -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"productId":"40000000-0000-0000-0000-000000000001","quantity":1}'
 curl -s -X POST $B/orders -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"shippingAddressId":"70000000-0000-0000-0000-000000000001","couponCode":"BOOK10"}'
+  -d "{\"shippingAddressId\":\"$ADDRESS_ID\",\"couponCode\":\"BOOK10\"}"
 curl -s -X POST $B/orders/{orderId}/payments -H "Authorization: Bearer $TOKEN" \
   -H 'Idempotency-Key: demo-1' -H 'Content-Type: application/json' \
   -d '{"method":"CREDIT_CARD","cardNumber":"4111111111111111","nameOnCard":"Maria Silva","cvv":"123","expiry":"12/2029"}'
@@ -221,7 +238,7 @@ curl -s -X POST $B/orders/{orderId}/payments -H "Authorization: Bearer $TOKEN" \
   `Idempotency-Key` evita cobrança duplicada. Dados do cartão não são armazenados, só o final mascarado.
 - **Cancelamento:** somente até 48h após a criação e antes do envio (senão 409). Estorna o pagamento,
   devolve estoque e pontos.
-- **Recomendações:** categorias dos livros já comprados; sem histórico, os mais vendidos.
+- **Recomendações:** categorias dos livros já comprados; sem histórico (como em toda conta nova), os mais vendidos.
 
 ## Testes
 
